@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Plinko Galton Board - Probability Distribution</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  canvas { display: block; }
+</style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen p-4">
+<h1 class="text-2xl font-bold text-center mb-4 text-yellow-400">Plinko Galton Board — Probability Distribution</h1>
+
+<div class="max-w-3xl mx-auto flex flex-col lg:flex-row gap-4">
+  <div>
+    <canvas id="plinkoCanvas" width="500" height="600" class="rounded-lg border border-gray-700" aria-label="Plinko Galton board simulation canvas"></canvas>
+  </div>
+
+  <div class="flex-1 space-y-4">
+    <!-- Controls -->
+    <div class="bg-gray-800 rounded-lg p-4 space-y-3">
+      <div>
+        <label for="biasSlider" class="text-sm text-gray-300">Right Bias: <span id="biasVal" class="text-yellow-400">50%</span></label>
+        <input id="biasSlider" type="range" min="0" max="100" step="1" value="50" class="w-full mt-1 accent-yellow-400" aria-label="Ball direction bias slider">
+      </div>
+      <div class="flex gap-2">
+        <button id="btn1" class="flex-1 py-2 bg-blue-600 hover:bg-blue-500 rounded font-semibold text-sm transition" aria-label="Drop one ball">Drop 1</button>
+        <button id="btn100" class="flex-1 py-2 bg-purple-600 hover:bg-purple-500 rounded font-semibold text-sm transition" aria-label="Drop 100 balls instantly">Drop 100</button>
+        <button id="btnReset" class="flex-1 py-2 bg-red-700 hover:bg-red-600 rounded font-semibold text-sm transition" aria-label="Reset histogram">Reset</button>
+      </div>
+    </div>
+
+    <!-- Stats -->
+    <div class="bg-gray-800 rounded-lg p-4">
+      <div class="text-sm font-semibold mb-2 text-gray-300">Statistics</div>
+      <div class="space-y-1 text-sm">
+        <div>Total balls: <strong id="statTotal" class="text-yellow-400">0</strong></div>
+        <div>Mean bin: <strong id="statMean" class="text-yellow-400">—</strong></div>
+        <div>Std deviation: <strong id="statStd" class="text-yellow-400">—</strong></div>
+      </div>
+      <div class="mt-3">
+        <div class="text-xs text-gray-400 mb-1">Bin distribution:</div>
+        <div id="binTable" class="grid grid-cols-5 gap-1 text-xs"></div>
+      </div>
+    </div>
+
+    <!-- Legend -->
+    <div class="bg-gray-800 rounded-lg p-3 text-xs text-gray-400">
+      <div class="flex items-center gap-2 mb-1"><span class="inline-block w-8 h-2 rounded" style="background:#fbbf24"></span>Actual distribution</div>
+      <div class="flex items-center gap-2"><span class="inline-block w-8 border-t-2 border-dashed border-white"></span>Theoretical binomial</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const canvas = document.getElementById('plinkoCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  const ROWS = 10;
+  const BINS = 11; // ROWS + 1
+  const PEG_RADIUS = 5;
+  const BALL_RADIUS = 7;
+
+  // Layout
+  const BOARD_TOP = 60;
+  const BOARD_H = 380;
+  const HIST_TOP = BOARD_TOP + BOARD_H + 10;
+  const HIST_H = 120;
+  const BOARD_L = 30;
+  const BOARD_W = W - 60;
+
+  let bins = new Array(BINS).fill(0);
+  let totalBalls = 0;
+  let animBalls = [];
+  let animFrame = null;
+
+  function getBias() {
+    return parseInt(document.getElementById('biasSlider').value) / 100;
+  }
+
+  function computePegPositions() {
+    const pegs = [];
+    for (let row = 0; row < ROWS; row++) {
+      const cols = row + 2;
+      for (let col = 0; col < cols; col++) {
+        const spacingX = BOARD_W / (cols + 1);
+        const x = BOARD_L + spacingX * (col + 1) + (BOARD_W / (ROWS + 2) - spacingX) * 0.5 * (ROWS - row);
+        const y = BOARD_TOP + 30 + (BOARD_H - 60) * row / (ROWS - 1);
+
+        // Recalculate with symmetric spacing
+        const totalCols = row + 2;
+        const startX = BOARD_L + (BOARD_W / 2) - ((totalCols - 1) / 2) * (BOARD_W / (ROWS + 1));
+        const pegX = startX + col * (BOARD_W / (ROWS + 1));
+        pegs.push({ x: pegX, y, row, col });
+      }
+    }
+    return pegs;
+  }
+
+  const PEGS = computePegPositions();
+
+  function getBinX(bin) {
+    const slotW = BOARD_W / BINS;
+    return BOARD_L + slotW * bin + slotW / 2;
+  }
+
+  function getBinColor(bin) {
+    return `hsl(${(bin / (BINS-1)) * 300}, 80%, 55%)`;
+  }
+
+  function dropBallInstant(n) {
+    const bias = getBias();
+    for (let i = 0; i < n; i++) {
+      let pos = 0;
+      for (let r = 0; r < ROWS; r++) {
+        pos += (Math.random() < bias) ? 1 : 0;
+      }
+      bins[pos]++;
+      totalBalls++;
+    }
+    updateStats();
+    render();
+  }
+
+  // Animated ball
+  function dropBallAnimated() {
+    const bias = getBias();
+    // Determine path
+    const path = [];
+    let pos = 0;
+    for (let r = 0; r < ROWS; r++) {
+      const goRight = Math.random() < bias;
+      path.push(goRight);
+      pos += goRight ? 1 : 0;
+    }
+    bins[pos]++;
+    totalBalls++;
+
+    const slotW = BOARD_W / BINS;
+    const ball = {
+      x: W / 2,
+      y: BOARD_TOP,
+      vy: 2,
+      vx: 0,
+      row: -1,
+      path,
+      finalBin: pos,
+      landed: false,
+      alpha: 1,
+    };
+    animBalls.push(ball);
+    if (!animFrame) animateLoop();
+    updateStats();
+  }
+
+  function animateLoop() {
+    render();
+    animBalls = animBalls.filter(b => b.alpha > 0);
+    animBalls.forEach(ball => {
+      if (ball.landed) {
+        ball.alpha -= 0.03;
+        return;
+      }
+      ball.vy += 0.3;
+      ball.y += ball.vy;
+      ball.x += ball.vx;
+
+      // Check if reached next peg row
+      const nextRow = ball.row + 1;
+      if (nextRow < ROWS) {
+        const pegY = BOARD_TOP + 30 + (BOARD_H - 60) * nextRow / (ROWS - 1);
+        if (ball.y >= pegY) {
+          ball.row = nextRow;
+          ball.vy = 2;
+          const dir = ball.path[nextRow] ? 1 : -1;
+          ball.vx = dir * 2;
+        }
+      }
+
+      // Check if reached histogram
+      if (ball.y >= HIST_TOP) {
+        ball.landed = true;
+        ball.y = HIST_TOP;
+      }
+    });
+
+    if (animBalls.length > 0) {
+      animFrame = requestAnimationFrame(animateLoop);
+    } else {
+      animFrame = null;
+      render();
+    }
+  }
+
+  function binomialProb(n, k, p) {
+    // C(n,k) * p^k * (1-p)^(n-k)
+    let log = 0;
+    for (let i = 0; i < k; i++) log += Math.log(n - i) - Math.log(i + 1);
+    return Math.exp(log + k * Math.log(p) + (n - k) * Math.log(1 - p));
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(0, 0, W, H);
+
+    // Draw pegs
+    PEGS.forEach(p => {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, PEG_RADIUS, 0, Math.PI * 2);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fill();
+    });
+
+    // Draw slots
+    const slotW = BOARD_W / BINS;
+    for (let i = 0; i <= BINS; i++) {
+      const x = BOARD_L + slotW * i;
+      ctx.beginPath();
+      ctx.moveTo(x, BOARD_TOP + BOARD_H - 30);
+      ctx.lineTo(x, HIST_TOP);
+      ctx.strokeStyle = '#374151';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Draw histogram bars
+    const maxBin = Math.max(...bins, 1);
+    for (let i = 0; i < BINS; i++) {
+      const barH = (bins[i] / maxBin) * HIST_H;
+      const x = BOARD_L + slotW * i + 1;
+      ctx.fillStyle = getBinColor(i);
+      ctx.fillRect(x, HIST_TOP + HIST_H - barH, slotW - 2, barH);
+
+      // Bin label
+      ctx.fillStyle = '#9ca3af';
+      ctx.font = '10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(i, x + (slotW-2)/2, HIST_TOP + HIST_H + 12);
+      if (bins[i] > 0) {
+        ctx.fillStyle = '#fff';
+        ctx.font = '9px sans-serif';
+        ctx.fillText(Math.round(bins[i]/totalBalls*100)+'%', x + (slotW-2)/2, HIST_TOP + HIST_H - barH - 3);
+      }
+    }
+
+    // Binomial overlay
+    if (totalBalls > 0) {
+      const bias = getBias();
+      ctx.beginPath();
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < BINS; i++) {
+        const p = binomialProb(ROWS, i, bias);
+        const barH = (p / (binomialProb(ROWS, Math.round(ROWS * bias), bias) || 1)) * HIST_H;
+        const x = BOARD_L + slotW * i + slotW / 2;
+        if (i === 0) ctx.moveTo(x, HIST_TOP + HIST_H - barH);
+        else ctx.lineTo(x, HIST_TOP + HIST_H - barH);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Draw animated balls
+    animBalls.forEach(ball => {
+      ctx.globalAlpha = ball.alpha;
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, BALL_RADIUS, 0, Math.PI * 2);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    });
+
+    // Drop zone
+    ctx.strokeStyle = '#4b5563';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(W/2 - 15, BOARD_TOP - 15);
+    ctx.lineTo(W/2, BOARD_TOP);
+    ctx.lineTo(W/2 + 15, BOARD_TOP - 15);
+    ctx.stroke();
+  }
+
+  function updateStats() {
+    document.getElementById('statTotal').textContent = totalBalls;
+    if (totalBalls === 0) return;
+    let mean = 0;
+    bins.forEach((c, i) => mean += c * i);
+    mean /= totalBalls;
+    let variance = 0;
+    bins.forEach((c, i) => variance += c * (i - mean) ** 2);
+    variance /= totalBalls;
+    document.getElementById('statMean').textContent = mean.toFixed(2);
+    document.getElementById('statStd').textContent = Math.sqrt(variance).toFixed(2);
+
+    // Bin table
+    const tbl = document.getElementById('binTable');
+    tbl.innerHTML = '';
+    bins.forEach((c, i) => {
+      const pct = totalBalls > 0 ? (c / totalBalls * 100).toFixed(1) : '0';
+      const div = document.createElement('div');
+      div.className = 'bg-gray-700 rounded p-1 text-center';
+      div.innerHTML = `<div style="color:${getBinColor(i)}">${i}</div><div>${c}</div><div class="text-gray-400">${pct}%</div>`;
+      tbl.appendChild(div);
+    });
+  }
+
+  document.getElementById('biasSlider').addEventListener('input', function() {
+    document.getElementById('biasVal').textContent = this.value + '%';
+    render();
+  });
+
+  document.getElementById('btn1').addEventListener('click', dropBallAnimated);
+  document.getElementById('btn100').addEventListener('click', () => { dropBallInstant(100); });
+  document.getElementById('btnReset').addEventListener('click', () => {
+    bins = new Array(BINS).fill(0);
+    totalBalls = 0;
+    animBalls = [];
+    document.getElementById('statTotal').textContent = '0';
+    document.getElementById('statMean').textContent = '—';
+    document.getElementById('statStd').textContent = '—';
+    document.getElementById('binTable').innerHTML = '';
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
